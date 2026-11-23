@@ -1,0 +1,51 @@
+### Registration Service - elle istek atmak icin
+### Visual Studio 2022, JetBrains Rider veya VS Code "REST Client" eklentisiyle
+### her istegin ustundeki "Send Request" ile tek tek gonderilir.
+### Once: docker compose up -d --build
+
+@base = http://localhost:8004
+
+### Saglik kontrolu -> 200
+GET {{base}}/health
+
+### Etkinlige kayit -> 201
+POST {{base}}/registrations
+Content-Type: application/json
+
+{ "userId": 42, "eventId": 31 }
+
+### Ayni kayit tekrar -> 409 ALREADY_REGISTERED
+POST {{base}}/registrations
+Content-Type: application/json
+
+{ "userId": 42, "eventId": 31 }
+
+### Olmayan etkinlik -> 404 EVENT_NOT_FOUND
+POST {{base}}/registrations
+Content-Type: application/json
+
+{ "userId": 42, "eventId": 999 }
+
+### Gecersiz input -> 400 INVALID_INPUT
+POST {{base}}/registrations
+Content-Type: application/json
+
+{ "userId": 0, "eventId": 31 }
+
+### Kullanicinin kayitlari -> 200
+GET {{base}}/registrations?userId=42
+
+### Bu kullanici bu etkinlige kayitli mi? -> 200
+GET {{base}}/registrations?userId=42&eventId=31
+
+### Kayit detayi -> 200 (id'yi yukaridaki cevaptan alin)
+GET {{base}}/registrations/1
+
+### Kaydi iptal et -> 200 CANCELLED
+DELETE {{base}}/registrations/1
+
+### Event Service 500 donerse -> 503 EVENT_SERVICE_ERROR
+POST {{base}}/registrations
+Content-Type: application/json
+
+{ "userId": 42, "eventId": 500 }

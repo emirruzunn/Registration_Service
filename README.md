@@ -46,6 +46,15 @@ Olmayan bir id 404, `500` id'si ise Event Service hatasi (503) dondurur. Event S
 - SQLite dosyasi `/app/data` altinda tutulur, compose'da `registration-data` volume'una baglidir.
 - Container `HEALTHCHECK` ile `/health` endpoint'ini kontrol eder (`docker ps` -> healthy).
 
+## REST API demo
+Servis calisirken (`docker compose up -d --build`) butun senaryolari gercek HTTP istekleriyle sirayla dener;
+her istek icin beklenen ve gelen HTTP kodunu ve cevabi yazar, sonda ozet verir:
+```
+powershell -ExecutionPolicy Bypass -File demo\demo.ps1
+powershell -ExecutionPolicy Bypass -File demo\demo.ps1 -Dayaniklilik   # Event Service kapali senaryosu da
+```
+Istekleri tek tek gondermek icin: `demo/requests.http` (Visual Studio / Rider / VS Code REST Client) ya da Swagger UI (`http://localhost:8004/swagger`).
+
 ## Testler
 xUnit ile `tests/RegistrationService.Tests` altinda:
 - `RegistrationAppServiceTests` – is mantigi (kayit, 404, ayni etkinlige iki kez kayit 409, kapasite dolu 409, kapasite bilgisi yok, iptal, tekrar kayit, Event Service kapali 503)
