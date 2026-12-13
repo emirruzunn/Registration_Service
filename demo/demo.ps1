@@ -13,6 +13,7 @@
 param(
     [string]$Base = "http://localhost:8004",
     [string]$EventBase = "http://localhost:8002",
+    [string]$Token = "",
     [switch]$Dayaniklilik
 )
 
@@ -22,7 +23,9 @@ $script:total = 0
 
 function Call([string]$Method, [string]$Url, [string]$Body = $null) {
     try {
-        $p = @{ Uri = $Url; Method = $Method; UseBasicParsing = $true; TimeoutSec = 30 }
+        $headers = @{}
+        if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+        $p = @{ Uri = $Url; Method = $Method; UseBasicParsing = $true; TimeoutSec = 30; Headers = $headers }
         if ($Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes($Body); $p.ContentType = "application/json" }
         $r = Invoke-WebRequest @p
         return @{ Code = [int]$r.StatusCode; Body = $r.Content }
