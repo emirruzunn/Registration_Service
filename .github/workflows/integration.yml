@@ -1,0 +1,95 @@
+# Butun CampusHub servislerini (6 grup) ortak PostgreSQL ile tek sistemde ayaga kaldirir
+# ve uctan uca test eder. Her grubun kodu kendi GitHub reposunun main branch'inden derlenir.
+#
+# Calistirmak icin: Actions > "Entegrasyon (tum servisler)" > Run workflow
+name: Entegrasyon (tum servisler)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "integration/**"
+      - ".github/workflows/integration.yml"
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: integration
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Gecici sifreleri uret (.env)
+        run: |
+          {
+            echo "DB_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "AUTH_DB_PASSWORD=$(openssl rand -hex 16)"
+            echo "EVENT_DB_PASSWORD=$(openssl rand -hex 16)"
+            echo "REGISTRATION_DB_PASSWORD=$(openssl rand -hex 16)"
+            echo "JWT_SECRET=$(openssl rand -hex 48)"
+            echo "AI_CLASSIFIER_BACKEND=fake"
+          } > .env
+
+      - name: Servisleri derle
+        run: docker compose build --progress=plain
+
+      - name: Servisleri baslat
+        run: docker compose up -d
+
+      - name: Uctan uca test + guvenlik kontrolleri
+        run: |
+          set -a; . ./.env; set +a
+          pip install --quiet websockets
+          python3 smoke_test.py 2>&1 | tee smoke-report.txt
+          exit ${PIPESTATUS[0]}
+
+      # Grup 1 ve Grup 2'nin VARSAYILAN ayarlariyla JWT uyumu: Auth algoritmayi anahtar uzunluguna gore
+      # secer (JJWT), Gateway ise sadece JWT_ALGORITHM'deki algoritmayi kabul eder.
+      - name: Varsayilan ayarlarla JWT algoritma uyumu (bilgi)
+        if: always()
+        run: |
+          set -a; . ./.env; set +a
+          DEFAULT_SECRET=CampusHubSuperSecretKeyForJwtAuthentication2026MustBeLongEnough
+          docker run -d --name auth-default --network campushub_default -p 18002:8002 \
+            -e SERVER_PORT=8002 -e SPRING_DATASOURCE_URL=jdbc:postgresql://central-db:5432/campushub \
+            -e SPRING_DATASOURCE_USERNAME=auth_svc -e SPRING_DATASOURCE_PASSWORD="$AUTH_DB_PASSWORD" \
+            -e SPRING_JPA_HIBERNATE_DDL_AUTO=update -e JWT_SECRET="$DEFAULT_SECRET" -e JWT_EXPIRATION=86400000 \
+            campushub-auth-service
+          docker run -d --name gateway-default --network campushub_default -p 18000:8000 \
+            -e PORT=8000 -e JWT_SECRET="$DEFAULT_SECRET" -e AUTH_URL=http://auth-default:8002 \
+            campushub-gateway
+          for i in $(seq 1 60); do curl -fs localhost:18002/health >/dev/null && curl -fs localhost:18000/health >/dev/null && break; sleep 3; done
+          EMAIL="alg-test-$(date +%s)@campushub.test"
+          curl -s -X POST localhost:18000/api/auth/register -H 'Content-Type: application/json' \
+            -d "{\"name\":\"Alg\",\"email\":\"$EMAIL\",\"password\":\"Test12345!\"}" > /dev/null
+          TOKEN=$(curl -s -X POST localhost:18000/api/auth/login -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"Test12345!\"}" | jq -r .token)
+          ALG=$(python3 -c "import base64,json,sys; h=sys.argv[1].split('.')[0]; print(json.loads(base64.urlsafe_b64decode(h+'='*(-len(h)%4)))['alg'])" "$TOKEN")
+          ME=$(curl -s -o /dev/null -w '%{http_code}' localhost:18000/api/auth/me -H "Authorization: Bearer $TOKEN")
+          echo "Varsayilan anahtar uzunlugu: ${#DEFAULT_SECRET} karakter -> Auth'un imza algoritmasi: $ALG" | tee -a smoke-report.txt
+          echo "Gateway varsayilan JWT_ALGORITHM (HS512) ile GET /api/auth/me -> HTTP $ME" | tee -a smoke-report.txt
+
+      - name: Live Data loglarinda eszamanlilik hatasi var mi? (bilgi)
+        if: always()
+        run: |
+          docker logs live-data-container 2>&1 | grep -iE "concurrent map|panic|fatal" | head -20 | tee -a smoke-report.txt || true
+          docker inspect -f 'Live Data durum: {{.State.Status}}, yeniden baslatma: {{.RestartCount}}' live-data-container | tee -a smoke-report.txt
+
+      - name: Container durumlari
+        if: always()
+        run: docker compose ps -a
+
+      - name: Loglari topla
+        if: always()
+        run: docker compose logs --no-color --timestamps > compose-logs.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: entegrasyon-raporu
+          path: |
+            integration/smoke-report.txt
+            integration/compose-logs.txt

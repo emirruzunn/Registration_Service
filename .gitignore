@@ -4,3 +4,7 @@ obj/
 .env
 .vs/
 TestResults/
+
+# Python
+__pycache__/
+*.pyc

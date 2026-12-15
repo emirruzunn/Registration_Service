@@ -54,7 +54,7 @@ sequenceDiagram
     G->>C: POST /registrations {userId, eventId}
     C->>C: Girdi geçerli mi? (değilse 400)
     C->>S: RegisterAsync
-    S->>E: GET /events/{eventId} (5 sn timeout, en fazla 3 deneme)
+    S->>E: GET /events/{eventId} (en fazla 3 deneme, toplam 4,5 sn)
     alt etkinlik yok
         E-->>S: 404
         S-->>G: 404 EVENT_NOT_FOUND
@@ -110,7 +110,7 @@ Servis katmanı hataları **exception** olarak fırlatır; `ErrorHandlingMiddlew
 | Beklenti | Nasıl sağlandı |
 |---|---|
 | Servis çalışmıyorsa uygun hata mesajı | Event Service kapalıysa 503 `EVENT_SERVICE_UNAVAILABLE` |
-| Sonsuz bekleme yok | Her deneme 5 sn timeout; en fazla 3 deneme (100 ms, 200 ms ara) → en kötü ~15 sn |
+| Sonsuz bekleme yok | En fazla 3 deneme (100 ms, 200 ms ara), hepsi birlikte en fazla 4,5 sn: Gateway'in 5 sn'lik süresi dolmadan 503 döner |
 | Geçici hatalarda tekrar deneme | 5xx, 408, 429, bağlantı hatası ve timeout'ta retry; 404 ve bozuk JSON'da retry yok |
 | Yanlış input → 400 | `userId`/`eventId` ≥ 1 olmalı, bozuk JSON da 400 |
 | Olmayan kayıt → 404 | `REGISTRATION_NOT_FOUND`, `EVENT_NOT_FOUND` |
@@ -128,6 +128,7 @@ PostgreSQL bunu kendiliğinden yapmadığı için (READ COMMITTED) transaction b
 | `DB_PATH` | `/app/data/registrations.db` |
 | `EVENT_SERVICE_URL` | `http://club-event-service:8003` |
 | `EVENT_SERVICE_TIMEOUT_SECONDS` | `5` |
+| `EVENT_SERVICE_TOTAL_TIMEOUT_SECONDS` | `4.5` |
 | `DATABASE_URL` | – (verilirse SQLite yerine PostgreSQL) |
 | `DB_SCHEMA` | `registration` |
 
@@ -167,6 +168,5 @@ feature branch → Pull Request → CI (test + docker build) → review (1 onay)
 
 - **Kimlik doğrulama yok:** `userId` Gateway'den geldiği gibi kabul edilir; Gateway'in token'daki kullanıcıyı göndermesi gerekir.
 - **Kullanıcı varlığı kontrol edilmez:** Auth Service'e "bu kullanıcı var mı?" diye sorulmuyor (kapsam bunu zorunlu tutmuyor).
-- **Event Service cevap vermezse en kötü ~15 sn bekleme:** Deneme başına timeout düşürülerek kısaltılabilir.
 - **SQLite tek makine için:** Birden fazla kopya ya da kalıcı bulut verisi için `DATABASE_URL` ile PostgreSQL kullanılmalı.
 - **Live Data Service'e olay gönderilmiyor:** Kayıt olayları canlı dashboard'a iletilmiyor (kapsamda zorunlu değil).

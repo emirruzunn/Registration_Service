@@ -92,7 +92,7 @@ Beklenmeyen bir hata olursa servis çökmez, **500** `INTERNAL_ERROR` döner.
 
 ## 4. Gateway için notlar (Grup 1)
 
-- **`userId`'yi kullanıcıdan değil, token'dan alın.** Registration Service kimlik doğrulama yapmıyor; isteği hangi `userId` ile gönderirseniz o kullanıcı adına kayıt açılır. Gateway, Auth Service'in verdiği JWT'deki `userId`'yi koyarak bize iletmeli.
+- **`userId`'yi kullanıcıdan değil, token'dan alın ve `Authorization` başlığını bize iletin.** Registration Service'te `JWT_SECRET` verildiyse (Auth ve Gateway ile aynı anahtar) her `/registrations` isteği geçerli bir Bearer token ister: token yoksa 401, başkası adına kayıt / başkasının kaydını görme ya da iptal 403 (`SYSTEM_ADMIN` hariç). `JWT_SECRET` verilmezse servis `userId`'yi olduğu gibi kabul eder.
 - **Ekranlara göre hangi çağrı:**
 
   | Ekran (kapsam 7.2) | Çağrı |
@@ -104,7 +104,7 @@ Beklenmeyen bir hata olursa servis çökmez, **500** `INTERNAL_ERROR` döner.
   | Kaydı iptal et | `DELETE /registrations/{registrationId}` |
 
 - **Durum kodlarını kullanıcıya olduğu gibi yansıtabilirsiniz.** `message` alanı İngilizce; kullanıcıya Türkçe göstermek için `error` koduna göre kendi metninizi seçin (örn. `EVENT_FULL` → "Etkinlik dolu").
-- **Zaman aşımı:** Event Service hiç cevap vermezse servisimiz her denemede 5 sn bekler ve 3 kez dener. En kötü durumda cevabımız (503) **yaklaşık 15 sn** sürer. Gateway'deki timeout bundan kısaysa kullanıcı bizim 503 mesajımız yerine gateway'in timeout hatasını görür.
+- **Zaman aşımı:** Event Service hiç cevap vermezse servisimiz en fazla 3 kez dener ama hepsine birlikte en fazla **4,5 sn** harcar (`EVENT_SERVICE_TOTAL_TIMEOUT_SECONDS`), sonra 503 döner. Gateway'in `REQUEST_TIMEOUT_MS` değeri bundan büyük olmalı (varsayılan 5000 uygun). Render'da uyuyan servisler için Registration'da 45 sn, Gateway'de 60000 ms önerilir.
 - **CORS ayarı yok.** Tarayıcı bizi doğrudan değil, Gateway üzerinden çağırmalı.
 
 ## 5. Event Service'ten beklediklerimiz (Grup 3)
@@ -120,7 +120,7 @@ GET {EVENT_SERVICE_URL}/events/{id}
 | **200** ve JSON gövde | Etkinlik var kabul edilir |
 | **404** | `404 EVENT_NOT_FOUND` döneriz |
 | **5xx**, 408, 429 | 100 ms / 200 ms arayla toplam 3 kez deneriz, yine olmazsa `503 EVENT_SERVICE_ERROR` |
-| Bağlantı hatası / 5 sn içinde cevap yok | 3 kez deneriz, yine olmazsa `503 EVENT_SERVICE_UNAVAILABLE` |
+| Bağlantı hatası / cevap yok | Toplam 4,5 sn içinde en fazla 3 deneme, olmazsa `503 EVENT_SERVICE_UNAVAILABLE` |
 | 200 ama gövde geçerli JSON değil | `503 EVENT_SERVICE_INVALID_RESPONSE` |
 
 200 cevabındaki alanlar (kapsamdaki `GET /events/31` örneğiyle aynı):
@@ -176,5 +176,6 @@ volumes:
 | `DB_PATH` | SQLite dosyası | `/app/data/registrations.db` |
 | `EVENT_SERVICE_URL` | Event Service adresi | `http://club-event-service:8003` |
 | `EVENT_SERVICE_TIMEOUT_SECONDS` | Event Service çağrısı zaman aşımı (deneme başına) | `5` |
+| `EVENT_SERVICE_TOTAL_TIMEOUT_SECONDS` | Bütün denemelerin toplam süresi; Gateway'in `REQUEST_TIMEOUT_MS`'inden kısa olmalı | `4.5` |
 | `DATABASE_URL` | Verilirse SQLite yerine ortak PostgreSQL kullanılır (`postgres://...`) | – |
 | `DB_SCHEMA` | PostgreSQL'de tablonun durduğu schema | `registration` |

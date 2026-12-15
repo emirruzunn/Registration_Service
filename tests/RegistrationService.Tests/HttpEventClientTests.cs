@@ -103,4 +103,100 @@ public class HttpEventClientTests
         Assert.NotNull(ev);
         Assert.Null(ev!.Capacity);
     }
+
+    // ---- Retry ve toplam sure ----
+
+    private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            respond(request, ct);
+    }
+
+    private static HttpEventClient SlowClient(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond, TimeSpan totalTimeout) =>
+        new(new HttpClient(new AsyncStubHandler(respond)) { BaseAddress = new Uri("http://event-service:8003") },
+            new EventClientOptions(totalTimeout));
+
+    [Fact]
+    public async Task IlkDeneme503_IkinciDenemeBasarili_EtkinlikDoner()
+    {
+        var calls = 0;
+        var client = Client(_ => ++calls == 1
+            ? Json(HttpStatusCode.ServiceUnavailable, """{ "error": "DOWN" }""")
+            : Json(HttpStatusCode.OK, """{ "id": 31, "title": "Python Atolyesi", "capacity": 100 }"""));
+
+        var ev = await client.GetEventAsync(31);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(31, ev!.Id);
+    }
+
+    [Fact]
+    public async Task IlkDenemeBaglantiHatasi_IkinciDenemeBasarili_EtkinlikDoner()
+    {
+        var calls = 0;
+        var client = Client(_ => ++calls == 1
+            ? throw new HttpRequestException("connection refused")
+            : Json(HttpStatusCode.OK, """{ "id": 31, "title": "Python Atolyesi", "capacity": 100 }"""));
+
+        var ev = await client.GetEventAsync(31);
+
+        Assert.Equal(2, calls);
+        Assert.NotNull(ev);
+    }
+
+    [Fact]
+    public async Task HepStatus500_UcDenemedenSonra503()
+    {
+        var calls = 0;
+        var client = Client(_ => { calls++; return Json(HttpStatusCode.InternalServerError, "{}"); });
+
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(() => client.GetEventAsync(31));
+
+        Assert.Equal(3, calls);
+        Assert.Equal("EVENT_SERVICE_ERROR", ex.Code);
+    }
+
+    [Fact]
+    public async Task Status404_TekrarDenenmez()
+    {
+        var calls = 0;
+        var client = Client(_ => { calls++; return Json(HttpStatusCode.NotFound, "{}"); });
+
+        Assert.Null(await client.GetEventAsync(31));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task EventServiceHicCevapVermezse_ToplamSureDolunca503()
+    {
+        // Gateway 5 sn'de keser; servis toplam sure dolunca kendi 503'unu donmeli, takilip kalmamali
+        var client = SlowClient(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return Json(HttpStatusCode.OK, "{}");
+        }, TimeSpan.FromMilliseconds(300));
+
+        var started = DateTime.UtcNow;
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(() => client.GetEventAsync(31));
+
+        Assert.Equal("EVENT_SERVICE_UNAVAILABLE", ex.Code);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3), "toplam sure butcesi uygulanmadi");
+    }
+
+    [Fact]
+    public async Task KullaniciIstegiIptalEderse_Iptal503eCevrilmez()
+    {
+        using var cts = new CancellationTokenSource();
+        var client = SlowClient(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return Json(HttpStatusCode.OK, "{}");
+        }, TimeSpan.FromSeconds(30));
+
+        cts.CancelAfter(100);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetEventAsync(31, cts.Token));
+    }
 }

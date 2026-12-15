@@ -1,0 +1,184 @@
+# CampusHub – bütün mikroservisler tek sistemde (Görev 5) + ortak veritabanı (Görev 1)
+#
+# Her grubun kodu kendi GitHub reposundan, main branch'inden derlenir; kimsenin reposu
+# kopyalanmaz. Registration Service (Grup 4) bu reponun kendisinden derlenir.
+#
+#   cd integration
+#   cp .env.example .env        # sifreleri doldurun
+#   docker compose up -d --build --wait
+#   ./smoke-test.sh             # uctan uca kontrol
+#
+# Adresler (makineden): Web http://localhost:3000 · Gateway http://localhost:8000/docs
+#
+# Port haritasi (kapsam + gruplarin README'leri):
+#   8000 Gateway (G1) · 8002 Auth (G2) · 8003 Club/Event (G3) · 8004 Registration (G4)
+#   8005 AI (G5) · 8080 Live Data (G6) · 3000 Web arayuzu (G1)
+
+name: campushub
+
+services:
+  # ---------------------------------------------------------------- Ortak veritabani
+  # Tek PostgreSQL: auth (G2), event (G3), registration (G4) schema'lari.
+  # Her servis kendi kullanicisiyla baglanir ve sadece kendi schema'sini gorur (db/init).
+  # Disariya port acilmaz; sadece servisler erisir.
+  central-db:
+    image: postgres:16-alpine
+    container_name: campushub-db
+    environment:
+      POSTGRES_USER: campushub_admin
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?.env dosyasinda DB_ADMIN_PASSWORD yok}
+      POSTGRES_DB: campushub
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?}
+      EVENT_DB_PASSWORD: ${EVENT_DB_PASSWORD:?}
+      REGISTRATION_DB_PASSWORD: ${REGISTRATION_DB_PASSWORD:?}
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - campushub-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campushub_admin -d campushub"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 2: Auth (Java)
+  auth-service:
+    build: https://github.com/campushub-Authentication-Service/campushub-auth-service.git#main
+    container_name: auth-container
+    ports:
+      - "8002:8002"
+    environment:
+      SERVER_PORT: "8002"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://central-db:5432/campushub
+      SPRING_DATASOURCE_USERNAME: auth_svc
+      SPRING_DATASOURCE_PASSWORD: ${AUTH_DB_PASSWORD}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      # Gateway ile AYNI olmali. En az 64 karakter: Auth (JJWT) algoritmayi anahtar uzunluguna gore
+      # secer, 64+ karakter -> HS512. Gateway de HS512 bekler (JWT_ALGORITHM).
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXPIRATION: "86400000"
+    depends_on:
+      central-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 5: AI (Python)
+  ai-service:
+    build: https://github.com/kaderterik/campushub-ai-service.git#main
+    container_name: campushub-ai
+    ports:
+      - "8005:8005"
+    environment:
+      # fake: model indirmeden hizli calisir. Demo icin "real" yapilabilir (ilk acilis uzun surer).
+      CLASSIFIER_BACKEND: ${AI_CLASSIFIER_BACKEND:-fake}
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 3: Club / Event (Python)
+  # Grup 3'un kodu + PostgreSQL surucusu (club-event-service/Dockerfile'daki not).
+  club-event-service:
+    build:
+      context: ./club-event-service
+      additional_contexts:
+        upstream: https://github.com/zeynep-baskurt/campushub-club-event-service.git#main
+    container_name: campushub-club-event-service
+    ports:
+      - "8003:8003"
+    environment:
+      DATABASE_URL: postgresql://event_svc:${EVENT_DB_PASSWORD}@central-db:5432/campushub
+      AI_SERVICE_URL: http://ai-service:8005
+      AI_TIMEOUT_SECONDS: "5"
+      AI_ENABLED: "true"
+      CORS_ORIGINS: "*"
+    depends_on:
+      central-db:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 4: Registration (C#)
+  registration-service:
+    build: ..
+    container_name: registration-container
+    ports:
+      - "8004:8004"
+    environment:
+      PORT: "8004"
+      DATABASE_URL: Host=central-db;Port=5432;Database=campushub;Username=registration_svc;Password=${REGISTRATION_DB_PASSWORD}
+      DB_SCHEMA: registration
+      EVENT_SERVICE_URL: http://club-event-service:8003
+      # Gateway'i atlayan istekleri reddetmek icin token kontrolu (Auth ve Gateway ile ayni anahtar)
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      central-db:
+        condition: service_healthy
+      club-event-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 6: Live Data (Go)
+  live-data-service:
+    build: https://github.com/Ikbalbegumer/campushub-live-data-service.git#main
+    container_name: live-data-container
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 1: API Gateway (Node)
+  gateway:
+    build:
+      context: https://github.com/sarpyuksel/campushub-web-gateway.git#main
+      dockerfile: gateway/Dockerfile
+    container_name: gateway-container
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ALGORITHM: HS512
+      # Registration Service, Event Service'e en fazla ~4,5 sn harcar; gateway ondan uzun beklemeli
+      REQUEST_TIMEOUT_MS: "10000"
+      AUTH_URL: http://auth-service:8002
+      EVENT_URL: http://club-event-service:8003
+      REGISTRATION_URL: http://registration-service:8004
+      AI_URL: http://ai-service:8005
+      LIVE_DATA_URL: http://live-data-service:8080
+    depends_on:
+      - auth-service
+      - club-event-service
+      - registration-service
+      - live-data-service
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Grup 1: Web arayuzu
+  frontend:
+    build:
+      context: https://github.com/sarpyuksel/campushub-web-gateway.git#main:frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+        VITE_WS_URL: ws://localhost:8080/ws
+    container_name: frontend-container
+    ports:
+      - "3000:80"
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+volumes:
+  campushub-db-data:

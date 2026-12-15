@@ -20,3 +20,7 @@ services:
       # Ucretsiz Render servisleri uykudan ~30-50 sn'de uyanir; 5 sn (x3 deneme) yetmeyebilir
       - key: EVENT_SERVICE_TIMEOUT_SECONDS
         value: "15"
+      # Butun denemelerin toplam suresi. Gateway'in REQUEST_TIMEOUT_MS degeri bundan BUYUK olmali
+      # (Render'da gateway icin 60000 onerilir), yoksa kullanici gateway'in 504 hatasini gorur.
+      - key: EVENT_SERVICE_TOTAL_TIMEOUT_SECONDS
+        value: "45"
