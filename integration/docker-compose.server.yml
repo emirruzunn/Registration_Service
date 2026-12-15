@@ -1,0 +1,60 @@
+# Tek sunucu (internet) ayarlari. docker-compose.yml'nin USTUNE eklenir; tek basina calismaz.
+# Elle calistirmaya gerek yok: ./sunucu.sh kur   (rehber: ../docs/tek-sunucu.md)
+#
+# Lokal kurulumdan farki:
+#  - Disariya sadece Caddy acik (80/443, HTTPS sertifikasini kendisi alir).
+#  - Servis portlari sadece sunucunun icinden (127.0.0.1) gorunur. Boylece Gateway atlanip
+#    Auth, Club/Event gibi servislere internetten dogrudan istek atilamaz.
+#  - Web arayuzu localhost yerine gercek alan adini kullanir.
+#
+# "!override" icin Docker Compose 2.24.4 veya ustu gerekir.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: campushub-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE: ${SITE:-${DOMAIN:?.env dosyasinda DOMAIN yok}}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - gateway
+      - frontend
+      - live-data-service
+    restart: unless-stopped
+
+  auth-service:
+    ports: !override ["127.0.0.1:8002:8002"]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx384m"   # kucuk sunucuda bellegi sinirla
+
+  ai-service:
+    ports: !override ["127.0.0.1:8005:8005"]
+
+  club-event-service:
+    ports: !override ["127.0.0.1:8003:8003"]
+
+  registration-service:
+    ports: !override ["127.0.0.1:8004:8004"]
+
+  live-data-service:
+    ports: !override ["127.0.0.1:8080:8080"]
+
+  gateway:
+    ports: !override ["127.0.0.1:8000:8000"]
+
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: https://${DOMAIN}
+        VITE_WS_URL: wss://${DOMAIN}/ws
+    ports: !override ["127.0.0.1:3000:80"]
+
+volumes:
+  caddy-data:
+  caddy-config:

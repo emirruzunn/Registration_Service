@@ -59,6 +59,10 @@ campushub (tek PostgreSQL veritabanı)
 | 2 | Değişiklik gerekmez | `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` ortam değişkenleri yeterli. |
 | 4 | Değişiklik gerekmez | `DATABASE_URL` + `DB_SCHEMA=registration`. |
 
+## Tek sunucuda internete açmak
+
+Bütün sistem HTTPS ile tek sunucuya kurulabilir: [../docs/tek-sunucu.md](../docs/tek-sunucu.md)
+
 ## Bulut (Render) için
 
 Aynı yapı Render'daki ortak PostgreSQL'de de kurulabilir: veritabanını açan kişi `db/init/01-schemas.sh`

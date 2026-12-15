@@ -1,0 +1,21 @@
+# Tek adres: https://DOMAIN
+#   /api/*, /docs*, /health -> Gateway (G1)
+#   /ws                     -> Live Data (G6)
+#   digerleri               -> Web arayuzu (G1)
+# SITE normalde alan adidir (Caddy sertifika alir). Codespaces'te ":80": HTTPS'i GitHub saglar.
+{$SITE} {
+	encode gzip
+
+	@gateway path /api/* /docs /docs/* /health
+	handle @gateway {
+		reverse_proxy gateway:8000
+	}
+
+	handle /ws {
+		reverse_proxy live-data-service:8080
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}

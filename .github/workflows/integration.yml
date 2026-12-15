@@ -93,3 +93,43 @@ jobs:
           path: |
             integration/smoke-report.txt
             integration/compose-logs.txt
+
+  # Tek sunucu kurulumu (docker-compose.server.yml + Caddy): internetteki haliyle ayni komutlar
+  tek-sunucu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: integration
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kur (localhost icin Caddy kendi sertifikasini uretir)
+        run: ./sunucu.sh kur localhost
+
+      - name: Ornek veri
+        run: ./sunucu.sh ornek
+
+      - name: HTTPS adresinden kontrol
+        run: |
+          set -euo pipefail
+          curl -fsSk https://localhost/ | grep -qi '<div id="root"'
+          curl -fsSk https://localhost/health | jq -e '.service == "api-gateway"'
+          curl -fsSkL -o /dev/null https://localhost/docs
+          curl -fsSk https://localhost/api/events | jq -e 'length == 4'
+          # WebSocket: 101 sonrasi baglanti acik kalir, curl zaman asimiyla biter
+          WS=$(curl -sk --http1.1 -m 5 -o /dev/null -w '%{http_code}' https://localhost/ws \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' || true)
+          echo "WebSocket: $WS"; test "$WS" = 101
+
+      - name: Disariya sadece 80 ve 443 acik mi
+        run: |
+          ACIK=$(docker ps --format '{{.Ports}}' | grep -oE '0\.0\.0\.0:[0-9]+' | sort -u | tr '\n' ' ')
+          echo "Acik portlar: $ACIK"
+          test "$ACIK" = "0.0.0.0:443 0.0.0.0:80 "
+
+      - name: Loglar
+        if: failure()
+        run: ./sunucu.sh durum; ./sunucu.sh log
